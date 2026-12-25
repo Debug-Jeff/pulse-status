@@ -7,16 +7,12 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Clock,
   ExternalLink,
-  Eye,
+  Globe,
   Loader2,
-  LogOut,
   Plus,
   RefreshCw,
-  ShieldCheck,
-  Trash2,
-  X,
+  Server,
   XCircle,
 } from "lucide-react";
 import {
@@ -29,11 +25,13 @@ import {
   YAxis,
 } from "recharts";
 
-interface DailyBar {
-  date: string;
-  status: "UP" | "DEGRADED" | "DOWN" | "NO_DATA";
-  avgMs: number;
-  checks: number;
+interface HistoryBar {
+  id: string;
+  status: "UP" | "DEGRADED" | "DOWN" | "EMPTY";
+  latencyMs: number;
+  statusCode: number | null;
+  checkedAt: string | null;
+  errorMessage: string | null;
 }
 
 interface LatencyPoint {
@@ -54,31 +52,13 @@ interface MonitorItem {
   lastLatencyMs: number;
   lastCheckedAt: string;
   lastError: string | null;
+  serverHeader: string | null;
+  totalChecks: number;
   uptimePct: number;
   p50Ms: number;
   p95Ms: number;
-  dailyBars: DailyBar[];
+  historyBars: HistoryBar[];
   recentSeries: LatencyPoint[];
-}
-
-interface IncidentUpdate {
-  id: number;
-  status: string;
-  message: string;
-  authorName: string;
-  createdAt: string;
-}
-
-interface IncidentItem {
-  id: number;
-  monitorId: number | null;
-  monitorName: string | null;
-  title: string;
-  severity: "MINOR" | "MAJOR" | "MAINTENANCE";
-  status: "INVESTIGATING" | "IDENTIFIED" | "MONITORING" | "RESOLVED";
-  startedAt: string;
-  resolvedAt: string | null;
-  updates: IncidentUpdate[];
 }
 
 interface StatusPayload {
@@ -86,15 +66,29 @@ interface StatusPayload {
   overallUptime: number;
   avgP95: number;
   monitorCount: number;
-  operator: { name: string; role: string; email: string } | null;
+  totalProbes: number;
   monitors: MonitorItem[];
-  incidents: IncidentItem[];
+}
+
+interface AdHocProbe {
+  url: string;
+  finalUrl: string;
+  status: "UP" | "DEGRADED" | "DOWN";
+  statusCode: number | null;
+  latencyMs: number;
+  errorMessage: string | null;
+  serverHeader: string | null;
+  cacheHeader: string | null;
+  contentType: string | null;
+  checkedAt: string;
 }
 
 function formatAgo(iso: string): string {
   const diff = Math.max(0, Date.now() - new Date(iso).getTime());
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "Just now";
+  const secs = Math.floor(diff / 1000);
+  if (secs < 10) return "Just now";
+  if (secs < 60) return `${secs}s ago`;
+  const mins = Math.floor(secs / 60);
   if (mins < 60) return `${mins}m ago`;
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return `${hrs}h ago`;
@@ -109,22 +103,14 @@ export default function PulseDashboard() {
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [checkingId, setCheckingId] = useState<number | null>(null);
   const [checkingAll, setCheckingAll] = useState(false);
-  const [authBusy, setAuthBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Modals
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [showIncidentModal, setShowIncidentModal] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newUrl, setNewUrl] = useState("https://");
-  const [newGroup, setNewGroup] = useState("Custom Endpoints");
-  const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-
-  const [incTitle, setIncTitle] = useState("");
-  const [incMonitorId, setIncMonitorId] = useState<string>("");
-  const [incSeverity, setIncSeverity] = useState<"MINOR" | "MAJOR" | "MAINTENANCE">("MINOR");
-  const [incMessage, setIncMessage] = useState("");
+  // Instant public URL prober
+  const [probeInput, setProbeInput] = useState("");
+  const [probingCustom, setProbingCustom] = useState(false);
+  const [customResult, setCustomResult] = useState<AdHocProbe | null>(null);
+  const [probeError, setProbeError] = useState<string | null>(null);
+  const [addingCustom, setAddingCustom] = useState(false);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -134,59 +120,33 @@ export default function PulseDashboard() {
   const loadStatus = useCallback(async () => {
     try {
       const res = await fetch("/api/status", { cache: "no-store" });
-      if (!res.ok) throw new Error("Failed to fetch telemetry");
+      if (!res.ok) throw new Error("Failed to load telemetry");
       const json = (await res.json()) as StatusPayload;
       setData(json);
-      if (json.monitors.length > 0 && expandedId === null) {
-        setExpandedId(json.monitors[0].id);
-      }
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load status page");
     } finally {
       setLoading(false);
     }
-  }, [expandedId]);
+  }, []);
 
   useEffect(() => {
     loadStatus();
   }, [loadStatus]);
 
-  const handleDemoLogin = async () => {
-    setAuthBusy(true);
-    try {
-      await fetch("/api/auth/demo", { method: "POST" });
-      await loadStatus();
-      showToast("Signed in as On-Call Operator — live pings & controls unlocked.");
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    setAuthBusy(true);
-    try {
-      await fetch("/api/auth/demo", { method: "DELETE" });
-      await loadStatus();
-      showToast("Switched back to public read-only status view.");
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
   const handlePingOne = async (id: number, name: string) => {
     setCheckingId(id);
     try {
       const res = await fetch(`/api/monitors/${id}/check`, { method: "POST" });
+      const json = await res.json();
       if (!res.ok) {
-        const j = await res.json().catch(() => ({}));
-        showToast(j.error || "Sign in as Operator to run live checks.");
+        showToast(json.error || "Probe skipped");
         return;
       }
-      const outcome = await res.json();
       await loadStatus();
       showToast(
-        `${name}: ${outcome.status} (${outcome.statusCode ?? "ERR"}) in ${outcome.latencyMs} ms`,
+        `${name}: ${json.status} (HTTP ${json.statusCode ?? "ERR"}) in ${json.latencyMs} ms`,
       );
     } finally {
       setCheckingId(null);
@@ -197,95 +157,65 @@ export default function PulseDashboard() {
     setCheckingAll(true);
     try {
       const res = await fetch("/api/checks/run-all", { method: "POST" });
+      const json = await res.json();
       if (!res.ok) {
-        showToast("Sign in as Operator to run live checks.");
+        showToast(json.error || "Cooldown active");
         return;
       }
-      const out = await res.json();
       await loadStatus();
-      showToast(`Live HTTP probe completed across ${out.checked} endpoints.`);
+      showToast(`Live HTTP probe completed across ${json.checked} endpoints.`);
     } finally {
       setCheckingAll(false);
     }
   };
 
-  const handleAddMonitor = async (e: React.FormEvent) => {
+  const handleProbeUrl = async (e: React.FormEvent) => {
     e.preventDefault();
-    setFormError(null);
-    setSubmitting(true);
+    if (!probeInput.trim()) return;
+    setProbeError(null);
+    setCustomResult(null);
+    setProbingCustom(true);
+    try {
+      const res = await fetch("/api/probe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: probeInput }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setProbeError(json.error || "Could not probe URL");
+        return;
+      }
+      setCustomResult(json as AdHocProbe);
+    } finally {
+      setProbingCustom(false);
+    }
+  };
+
+  const handleTrackCustomUrl = async () => {
+    if (!customResult) return;
+    setAddingCustom(true);
     try {
       const res = await fetch("/api/monitors", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newName, url: newUrl, groupName: newGroup }),
+        body: JSON.stringify({ url: customResult.url }),
       });
       const json = await res.json();
       if (!res.ok) {
-        setFormError(json.error || "Could not add monitor");
+        showToast(json.error || "Could not add monitor");
         return;
       }
-      setShowAddModal(false);
-      setNewName("");
-      setNewUrl("https://");
       await loadStatus();
-      showToast(`Added ${newName} — first live probe returned ${json.check?.latencyMs} ms.`);
+      showToast(
+        json.alreadyTracked
+          ? "Endpoint is already monitored — ran a fresh check."
+          : `Added ${new URL(customResult.url).hostname} to the live board.`,
+      );
+      setCustomResult(null);
+      setProbeInput("");
     } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleDeleteMonitor = async (id: number, name: string) => {
-    const res = await fetch(`/api/monitors/${id}`, { method: "DELETE" });
-    if (res.ok) {
-      await loadStatus();
-      showToast(`Removed monitor "${name}".`);
-    }
-  };
-
-  const handleCreateIncident = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-    setSubmitting(true);
-    try {
-      const res = await fetch("/api/incidents", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: incTitle,
-          monitorId: incMonitorId ? Number(incMonitorId) : null,
-          severity: incSeverity,
-          status: "INVESTIGATING",
-          message: incMessage,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setFormError(json.error || "Could not publish incident");
-        return;
-      }
-      setShowIncidentModal(false);
-      setIncTitle("");
-      setIncMessage("");
-      await loadStatus();
-      showToast("Incident published to the live status timeline.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleResolveIncident = async (incidentId: number) => {
-    const res = await fetch("/api/incidents", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        incidentId,
-        status: "RESOLVED",
-        message: "Verified recovery across live HTTP probes. Latency and error rates are nominal.",
-      }),
-    });
-    if (res.ok) {
-      await loadStatus();
-      showToast("Incident marked as Resolved.");
+      setAddingCustom(false);
     }
   };
 
@@ -294,7 +224,7 @@ export default function PulseDashboard() {
       <div className="flex min-h-screen items-center justify-center">
         <div className="flex items-center gap-2.5 text-sm text-stone-500">
           <Loader2 className="h-4 w-4 animate-spin" />
-          Loading live telemetry...
+          Running live telemetry checks...
         </div>
       </div>
     );
@@ -318,7 +248,6 @@ export default function PulseDashboard() {
     );
   }
 
-  const isOperator = Boolean(data.operator);
   const groups = ["ALL", ...Array.from(new Set(data.monitors.map((m) => m.groupName)))];
   const visibleMonitors =
     groupFilter === "ALL"
@@ -328,23 +257,23 @@ export default function PulseDashboard() {
   const statusConfig = {
     OPERATIONAL: {
       label: "All Systems Operational",
-      sub: "All monitored web apps and edge endpoints are responding normally.",
+      sub: "Every monitored endpoint responded with a healthy HTTP status on its latest live check.",
       pill: "bg-emerald-50 text-emerald-700 border-emerald-200",
       dot: "bg-emerald-500",
       icon: CheckCircle2,
       iconColor: "text-emerald-600",
     },
     DEGRADED: {
-      label: "Partial Performance Degradation",
-      sub: "One or more services are reporting elevated latency or an active incident.",
+      label: "Elevated Response Latency",
+      sub: "One or more endpoints exceeded the 2,500 ms latency threshold on its latest check.",
       pill: "bg-amber-50 text-amber-800 border-amber-200",
       dot: "bg-amber-500",
       icon: AlertTriangle,
       iconColor: "text-amber-600",
     },
     OUTAGE: {
-      label: "Service Disruption Detected",
-      sub: "One or more endpoints failed their latest HTTP health check.",
+      label: "Endpoint Disruption Detected",
+      sub: "One or more monitored URLs failed their latest live HTTP health probe.",
       pill: "bg-red-50 text-red-700 border-red-200",
       dot: "bg-red-500",
       icon: XCircle,
@@ -356,85 +285,35 @@ export default function PulseDashboard() {
 
   return (
     <div className="min-h-screen pb-16">
-      {/* Top Preview / Operator Bar */}
-      <div className="border-b border-stone-200/80 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
-          <div className="flex items-center gap-2.5 text-xs">
-            {isOperator ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-800">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Operator Mode ({data.operator?.name})
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-medium text-amber-800">
-                <Eye className="h-3.5 w-3.5" />
-                Public Read-Only Status Page
-              </span>
-            )}
-            <span className="hidden text-stone-500 sm:inline">
-              {isOperator
-                ? "Trigger live HTTP probes, add monitors, or post incident updates."
-                : "Sign in as Demo Operator to trigger live checks or manage monitors."}
-            </span>
+      {/* Clean Header */}
+      <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-[#f7f6f2]/90 backdrop-blur">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-stone-900 text-emerald-400">
+              <Activity className="h-4 w-4" />
+            </div>
+            <div>
+              <h1 className="text-base font-bold tracking-tight text-stone-900">Pulse</h1>
+              <p className="text-[11px] text-stone-500">Live HTTP Uptime &amp; Latency Monitor</p>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {isOperator ? (
-              <>
-                <button
-                  onClick={handlePingAll}
-                  disabled={checkingAll}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-stone-800 disabled:opacity-60"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${checkingAll ? "animate-spin" : ""}`} />
-                  {checkingAll ? "Probing all..." : "Ping All Now"}
-                </button>
-                <button
-                  onClick={() => {
-                    setFormError(null);
-                    setShowAddModal(true);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-full border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-800 transition hover:bg-stone-50"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add Monitor
-                </button>
-                <button
-                  onClick={() => {
-                    setFormError(null);
-                    setShowIncidentModal(true);
-                  }}
-                  className="hidden items-center gap-1 rounded-full border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-800 transition hover:bg-stone-50 sm:inline-flex"
-                >
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  Log Incident
-                </button>
-                <button
-                  onClick={handleLogout}
-                  disabled={authBusy}
-                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-900"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  Guest view
-                </button>
-              </>
-            ) : (
-              <button
-                onClick={handleDemoLogin}
-                disabled={authBusy}
-                className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-stone-800 disabled:opacity-60"
-              >
-                {authBusy ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                )}
-                Demo as Operator (1-click)
-              </button>
-            )}
+          <div className="flex items-center gap-2.5">
+            <span className="hidden items-center gap-1.5 font-mono text-xs text-stone-500 sm:inline-flex">
+              <span className={`h-2 w-2 rounded-full ${statusConfig.dot}`} />
+              Last check: {data.monitors[0] ? formatAgo(data.monitors[0].lastCheckedAt) : "—"}
+            </span>
+            <button
+              onClick={handlePingAll}
+              disabled={checkingAll}
+              className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-stone-800 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${checkingAll ? "animate-spin" : ""}`} />
+              {checkingAll ? "Probing all..." : "Check All Now"}
+            </button>
           </div>
         </div>
-      </div>
+      </header>
 
       {/* Toast */}
       {toast && (
@@ -443,29 +322,7 @@ export default function PulseDashboard() {
         </div>
       )}
 
-      <main className="mx-auto max-w-5xl space-y-8 px-4 pt-8 sm:px-6">
-        {/* Brand Header */}
-        <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-stone-900 text-emerald-400 shadow-sm">
-              <Activity className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold tracking-tight text-stone-900">Pulse Status</h1>
-              <p className="text-xs text-stone-500">
-                Real-time HTTP uptime &amp; latency monitor · PostgreSQL telemetry
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 text-xs text-stone-500 font-mono">
-            <span className={`h-2 w-2 rounded-full ${statusConfig.dot}`} />
-            <span>
-              Last probe:{" "}
-              {data.monitors[0] ? formatAgo(data.monitors[0].lastCheckedAt) : "—"}
-            </span>
-          </div>
-        </header>
-
+      <main className="mx-auto max-w-5xl space-y-6 px-4 pt-8 sm:px-6">
         {/* Overall Health Banner */}
         <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-xs">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -489,7 +346,7 @@ export default function PulseDashboard() {
           <div className="mt-6 grid grid-cols-2 gap-3 border-t border-stone-100 pt-5 sm:grid-cols-4">
             <div className="rounded-xl bg-stone-50/80 p-3.5">
               <p className="text-[11px] font-medium uppercase tracking-wider text-stone-500">
-                30-Day Uptime
+                Measured Uptime
               </p>
               <p className="mt-1 font-mono text-2xl font-semibold text-stone-900">
                 {data.overallUptime}%
@@ -505,7 +362,7 @@ export default function PulseDashboard() {
             </div>
             <div className="rounded-xl bg-stone-50/80 p-3.5">
               <p className="text-[11px] font-medium uppercase tracking-wider text-stone-500">
-                Active Monitors
+                Active Endpoints
               </p>
               <p className="mt-1 font-mono text-2xl font-semibold text-stone-900">
                 {data.monitorCount}
@@ -513,19 +370,106 @@ export default function PulseDashboard() {
             </div>
             <div className="rounded-xl bg-stone-50/80 p-3.5">
               <p className="text-[11px] font-medium uppercase tracking-wider text-stone-500">
-                Open Incidents
+                Recorded Probes
               </p>
               <p className="mt-1 font-mono text-2xl font-semibold text-stone-900">
-                {data.incidents.filter((i) => i.status !== "RESOLVED").length}
+                {data.totalProbes}
               </p>
             </div>
           </div>
         </section>
 
-        {/* Monitors List */}
+        {/* Live Public URL Prober */}
+        <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+                <Globe className="h-4 w-4 text-emerald-600" />
+                Live Endpoint Checker
+              </h3>
+              <p className="mt-0.5 text-xs text-stone-500">
+                Run a real server-side HTTP check against any public HTTPS site to inspect status, latency, and headers.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleProbeUrl} className="mt-3.5 flex flex-col gap-2 sm:flex-row">
+            <input
+              value={probeInput}
+              onChange={(e) => setProbeInput(e.target.value)}
+              placeholder="https://example.com"
+              className="flex-1 rounded-xl border border-stone-300 bg-stone-50/50 px-3.5 py-2.5 font-mono text-sm outline-none focus:border-stone-900 focus:bg-white"
+            />
+            <button
+              type="submit"
+              disabled={probingCustom}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-stone-900 px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-stone-800 disabled:opacity-60"
+            >
+              {probingCustom ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Activity className="h-3.5 w-3.5" />
+              )}
+              {probingCustom ? "Probing..." : "Test URL"}
+            </button>
+          </form>
+
+          {probeError && (
+            <p className="mt-2.5 text-xs text-red-600">{probeError}</p>
+          )}
+
+          {customResult && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-xs">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded-full px-2 py-0.5 font-semibold ${
+                      customResult.status === "UP"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : customResult.status === "DEGRADED"
+                          ? "bg-amber-100 text-amber-800"
+                          : "bg-red-100 text-red-700"
+                    }`}
+                  >
+                    {customResult.status} · HTTP {customResult.statusCode ?? "ERR"}
+                  </span>
+                  <span className="font-mono font-semibold text-stone-900">
+                    {customResult.latencyMs} ms
+                  </span>
+                  {customResult.serverHeader && (
+                    <span className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 font-mono text-[11px] text-stone-600 border border-stone-200">
+                      <Server className="h-3 w-3" />
+                      {customResult.serverHeader}
+                    </span>
+                  )}
+                  {customResult.cacheHeader && (
+                    <span className="rounded bg-white px-2 py-0.5 font-mono text-[11px] text-stone-600 border border-stone-200">
+                      cache: {customResult.cacheHeader}
+                    </span>
+                  )}
+                </div>
+                <p className="font-mono text-[11px] text-stone-500">
+                  {customResult.finalUrl}
+                  {customResult.errorMessage ? ` — ${customResult.errorMessage}` : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleTrackCustomUrl}
+                disabled={addingCustom}
+                className="inline-flex items-center gap-1 rounded-full border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {addingCustom ? "Adding..." : "Track on board"}
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* Monitored Services */}
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-base font-semibold text-stone-900">Monitored Services</h3>
+            <h3 className="text-base font-semibold text-stone-900">Monitored Endpoints</h3>
             <div className="flex flex-wrap items-center gap-1.5">
               {groups.map((g) => (
                 <button
@@ -574,44 +518,52 @@ export default function PulseDashboard() {
                             {m.groupName}
                           </span>
                           <span
-                            className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${badgeColor}`}
+                            className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium ${badgeColor}`}
                           >
                             {m.currentStatus}
                             {m.lastStatusCode ? ` · ${m.lastStatusCode}` : ""}
                           </span>
                         </div>
-                        <a
-                          href={m.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="mt-1 inline-flex items-center gap-1 font-mono text-xs text-stone-500 hover:text-stone-800"
-                        >
-                          {m.url.replace("https://", "")}
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
+                        <div className="mt-1 flex flex-wrap items-center gap-2.5">
+                          <a
+                            href={m.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-mono text-xs text-stone-500 hover:text-stone-900"
+                          >
+                            {m.url.replace("https://", "")}
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                          {m.serverHeader && (
+                            <span className="font-mono text-[11px] text-stone-400">
+                              · {m.serverHeader}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-2.5">
                         <div className="text-right font-mono">
-                          <p className="text-sm font-semibold text-stone-900">{m.uptimePct}%</p>
+                          <p className="text-sm font-semibold text-stone-900">
+                            {m.lastLatencyMs} ms
+                          </p>
                           <p className="text-[11px] text-stone-500">
-                            {m.lastLatencyMs} ms · p95 {m.p95Ms} ms
+                            {m.uptimePct}% · {m.totalChecks}{" "}
+                            {m.totalChecks === 1 ? "check" : "checks"}
                           </p>
                         </div>
 
-                        {isOperator && (
-                          <button
-                            onClick={() => handlePingOne(m.id, m.name)}
-                            disabled={checkingId === m.id}
-                            title="Run live HTTP check now"
-                            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-stone-200 bg-stone-50 px-3 text-xs font-medium text-stone-800 transition hover:bg-stone-100 disabled:opacity-60"
-                          >
-                            <RefreshCw
-                              className={`h-3.5 w-3.5 ${checkingId === m.id ? "animate-spin" : ""}`}
-                            />
-                            Ping
-                          </button>
-                        )}
+                        <button
+                          onClick={() => handlePingOne(m.id, m.name)}
+                          disabled={checkingId === m.id}
+                          title="Run a live HTTP probe now"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-stone-200 bg-stone-50 px-3 text-xs font-medium text-stone-800 transition hover:bg-stone-100 disabled:opacity-60"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${checkingId === m.id ? "animate-spin" : ""}`}
+                          />
+                          Probe
+                        </button>
 
                         <button
                           onClick={() => setExpandedId(isExpanded ? null : m.id)}
@@ -627,10 +579,10 @@ export default function PulseDashboard() {
                       </div>
                     </div>
 
-                    {/* 30-day Uptime Bars */}
+                    {/* Real Recorded Checks Bar Strip (no fabricated history) */}
                     <div className="mt-4">
-                      <div className="flex h-7 items-end gap-[3px]">
-                        {m.dailyBars.map((bar) => {
+                      <div className="flex h-6 items-end gap-[3px]">
+                        {m.historyBars.map((bar) => {
                           const barBg =
                             bar.status === "UP"
                               ? "bg-emerald-500 hover:bg-emerald-600"
@@ -638,89 +590,100 @@ export default function PulseDashboard() {
                                 ? "bg-amber-400 hover:bg-amber-500"
                                 : bar.status === "DOWN"
                                   ? "bg-red-500 hover:bg-red-600"
-                                  : "bg-stone-200";
+                                  : "bg-stone-100";
+                          const tip =
+                            bar.status === "EMPTY"
+                              ? "Awaiting future scheduled or manual probe"
+                              : `${new Date(bar.checkedAt!).toLocaleString()} · ${bar.status} (HTTP ${bar.statusCode ?? "ERR"}) · ${bar.latencyMs} ms`;
                           return (
                             <div
-                              key={bar.date}
-                              title={`${bar.date}: ${bar.status}${bar.avgMs ? ` (avg ${bar.avgMs} ms, ${bar.checks} checks)` : ""}`}
+                              key={bar.id}
+                              title={tip}
                               className={`h-full flex-1 rounded-[3px] transition ${barBg}`}
                             />
                           );
                         })}
                       </div>
                       <div className="mt-1.5 flex justify-between text-[11px] text-stone-400">
-                        <span>30 days ago</span>
-                        <span>Checked {formatAgo(m.lastCheckedAt)}</span>
-                        <span>Today</span>
+                        <span>Last 30 real checks (oldest → newest)</span>
+                        <span>Last probed {formatAgo(m.lastCheckedAt)}</span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Expanded Latency Telemetry Chart */}
+                  {/* Expanded Real Telemetry Chart */}
                   {isExpanded && (
                     <div className="border-t border-stone-100 bg-stone-50/70 px-4 py-4 sm:px-5">
-                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-4 text-xs text-stone-600">
-                          <span className="font-medium text-stone-900">
-                            Response Time Telemetry (ms)
-                          </span>
-                          <span className="font-mono">p50: {m.p50Ms} ms</span>
-                          <span className="font-mono">p95: {m.p95Ms} ms</span>
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600">
+                        <span className="font-medium text-stone-900">
+                          Measured Response Time (ms)
+                        </span>
+                        <div className="flex items-center gap-4 font-mono">
+                          <span>p50: {m.p50Ms} ms</span>
+                          <span>p95: {m.p95Ms} ms</span>
+                          <span>Samples: {m.totalChecks}</span>
                         </div>
-                        {isOperator && (
+                      </div>
+                      {m.recentSeries.length < 2 ? (
+                        <div className="flex items-center justify-between rounded-xl border border-stone-200 bg-white px-4 py-5 text-xs text-stone-500">
+                          <span>
+                            Only {m.recentSeries.length} live sample recorded so far ({m.lastLatencyMs} ms). Click{" "}
+                            <strong className="text-stone-800">Probe</strong> to record another live measurement.
+                          </span>
                           <button
-                            onClick={() => handleDeleteMonitor(m.id, m.name)}
-                            className="inline-flex items-center gap-1 text-xs text-red-600 hover:text-red-700"
+                            onClick={() => handlePingOne(m.id, m.name)}
+                            disabled={checkingId === m.id}
+                            className="rounded-full bg-stone-900 px-3 py-1.5 text-xs font-medium text-white"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            Remove monitor
+                            Probe now
                           </button>
-                        )}
-                      </div>
-                      <div className="h-44 w-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <AreaChart
-                            data={m.recentSeries}
-                            margin={{ top: 6, right: 12, left: -12, bottom: 0 }}
-                          >
-                            <defs>
-                              <linearGradient id={`grad-${m.id}`} x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#059669" stopOpacity={0.28} />
-                                <stop offset="95%" stopColor="#059669" stopOpacity={0.02} />
-                              </linearGradient>
-                            </defs>
-                            <CartesianGrid strokeDasharray="3 3" stroke="#e7e5e4" />
-                            <XAxis
-                              dataKey="time"
-                              tick={{ fontSize: 10, fill: "#78716c" }}
-                              tickLine={false}
-                              axisLine={false}
-                            />
-                            <YAxis
-                              tick={{ fontSize: 10, fill: "#78716c" }}
-                              tickLine={false}
-                              axisLine={false}
-                              unit="ms"
-                            />
-                            <Tooltip
-                              contentStyle={{
-                                backgroundColor: "#1c1917",
-                                border: "none",
-                                borderRadius: "10px",
-                                color: "#fafaf9",
-                                fontSize: "12px",
-                              }}
-                            />
-                            <Area
-                              type="monotone"
-                              dataKey="ms"
-                              stroke="#059669"
-                              strokeWidth={2}
-                              fill={`url(#grad-${m.id})`}
-                            />
-                          </AreaChart>
-                        </ResponsiveContainer>
-                      </div>
+                        </div>
+                      ) : (
+                        <div className="h-44 w-full">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <AreaChart
+                              data={m.recentSeries}
+                              margin={{ top: 6, right: 12, left: -12, bottom: 0 }}
+                            >
+                              <defs>
+                                <linearGradient id={`grad-${m.id}`} x1="0" y1="0" x2="0" y2="1">
+                                  <stop offset="5%" stopColor="#059669" stopOpacity={0.28} />
+                                  <stop offset="95%" stopColor="#059669" stopOpacity={0.02} />
+                                </linearGradient>
+                              </defs>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e7e5e4" />
+                              <XAxis
+                                dataKey="time"
+                                tick={{ fontSize: 10, fill: "#78716c" }}
+                                tickLine={false}
+                                axisLine={false}
+                              />
+                              <YAxis
+                                tick={{ fontSize: 10, fill: "#78716c" }}
+                                tickLine={false}
+                                axisLine={false}
+                                unit="ms"
+                              />
+                              <Tooltip
+                                contentStyle={{
+                                  backgroundColor: "#1c1917",
+                                  border: "none",
+                                  borderRadius: "10px",
+                                  color: "#fafaf9",
+                                  fontSize: "12px",
+                                }}
+                              />
+                              <Area
+                                type="monotone"
+                                dataKey="ms"
+                                stroke="#059669"
+                                strokeWidth={2}
+                                fill={`url(#grad-${m.id})`}
+                              />
+                            </AreaChart>
+                          </ResponsiveContainer>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -728,254 +691,7 @@ export default function PulseDashboard() {
             })}
           </div>
         </section>
-
-        {/* Incident Timeline */}
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-semibold text-stone-900">Incident History</h3>
-            {isOperator && (
-              <button
-                onClick={() => {
-                  setFormError(null);
-                  setShowIncidentModal(true);
-                }}
-                className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-3 py-1 text-xs font-medium text-stone-700 hover:bg-stone-50"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Post Incident
-              </button>
-            )}
-          </div>
-
-          <div className="space-y-3">
-            {data.incidents.map((inc) => {
-              const resolved = inc.status === "RESOLVED";
-              return (
-                <div
-                  key={inc.id}
-                  className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                            resolved
-                              ? "bg-emerald-50 text-emerald-700"
-                              : "bg-amber-50 text-amber-800"
-                          }`}
-                        >
-                          {inc.status}
-                        </span>
-                        <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600">
-                          {inc.severity}
-                        </span>
-                        {inc.monitorName && (
-                          <span className="text-xs text-stone-500">· {inc.monitorName}</span>
-                        )}
-                      </div>
-                      <h4 className="mt-1.5 text-sm font-semibold text-stone-900">{inc.title}</h4>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <span className="inline-flex items-center gap-1 text-xs text-stone-400">
-                        <Clock className="h-3.5 w-3.5" />
-                        {new Date(inc.startedAt).toLocaleDateString("en-US", {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                        })}
-                      </span>
-                      {isOperator && !resolved && (
-                        <button
-                          onClick={() => handleResolveIncident(inc.id)}
-                          className="rounded-full bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-700"
-                        >
-                          Mark Resolved
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="mt-4 space-y-2.5 border-l-2 border-stone-100 pl-4">
-                    {inc.updates.map((u) => (
-                      <div key={u.id} className="text-xs">
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-stone-800">{u.status}</span>
-                          <span className="text-stone-400">
-                            · {u.authorName} · {formatAgo(u.createdAt)}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 text-stone-600">{u.message}</p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
       </main>
-
-      {/* Add Monitor Modal */}
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold">Add HTTPS Monitor</h3>
-              <button
-                onClick={() => setShowAddModal(false)}
-                className="rounded-full p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleAddMonitor} className="mt-4 space-y-4">
-              {formError && (
-                <div className="rounded-lg bg-red-50 p-3 text-xs text-red-700">{formError}</div>
-              )}
-              <div>
-                <label className="block text-xs font-medium text-stone-700">Service Name</label>
-                <input
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="e.g. Payments Webhook API"
-                  required
-                  className="mt-1 w-full rounded-xl border border-stone-300 px-3 py-2 text-sm outline-none focus:border-stone-900"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-stone-700">
-                  Public HTTPS URL
-                </label>
-                <input
-                  value={newUrl}
-                  onChange={(e) => setNewUrl(e.target.value)}
-                  placeholder="https://example.com"
-                  required
-                  className="mt-1 w-full rounded-xl border border-stone-300 px-3 py-2 font-mono text-sm outline-none focus:border-stone-900"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-stone-700">Group</label>
-                <input
-                  value={newGroup}
-                  onChange={(e) => setNewGroup(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-stone-300 px-3 py-2 text-sm outline-none focus:border-stone-900"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(false)}
-                  className="rounded-full border border-stone-200 px-4 py-2 text-xs font-medium text-stone-700"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-white disabled:opacity-60"
-                >
-                  {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  Save &amp; Probe Now
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Log Incident Modal */}
-      {showIncidentModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold">Publish Status Incident</h3>
-              <button
-                onClick={() => setShowIncidentModal(false)}
-                className="rounded-full p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateIncident} className="mt-4 space-y-4">
-              {formError && (
-                <div className="rounded-lg bg-red-50 p-3 text-xs text-red-700">{formError}</div>
-              )}
-              <div>
-                <label className="block text-xs font-medium text-stone-700">Title</label>
-                <input
-                  value={incTitle}
-                  onChange={(e) => setIncTitle(e.target.value)}
-                  placeholder="e.g. Elevated API latency in eu-central"
-                  required
-                  className="mt-1 w-full rounded-xl border border-stone-300 px-3 py-2 text-sm outline-none focus:border-stone-900"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-stone-700">Service</label>
-                  <select
-                    value={incMonitorId}
-                    onChange={(e) => setIncMonitorId(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-stone-300 px-3 py-2 text-sm outline-none focus:border-stone-900"
-                  >
-                    <option value="">Platform-wide</option>
-                    {data.monitors.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-stone-700">Severity</label>
-                  <select
-                    value={incSeverity}
-                    onChange={(e) =>
-                      setIncSeverity(e.target.value as "MINOR" | "MAJOR" | "MAINTENANCE")
-                    }
-                    className="mt-1 w-full rounded-xl border border-stone-300 px-3 py-2 text-sm outline-none focus:border-stone-900"
-                  >
-                    <option value="MINOR">Minor</option>
-                    <option value="MAJOR">Major</option>
-                    <option value="MAINTENANCE">Maintenance</option>
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-stone-700">Initial Update</label>
-                <textarea
-                  value={incMessage}
-                  onChange={(e) => setIncMessage(e.target.value)}
-                  rows={3}
-                  placeholder="Describe what operators are investigating..."
-                  required
-                  className="mt-1 w-full rounded-xl border border-stone-300 px-3 py-2 text-sm outline-none focus:border-stone-900"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowIncidentModal(false)}
-                  className="rounded-full border border-stone-200 px-4 py-2 text-xs font-medium text-stone-700"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-white disabled:opacity-60"
-                >
-                  {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  Publish Incident
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

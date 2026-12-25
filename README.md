@@ -1,12 +1,11 @@
-# Pulse — Live Uptime & Status Page Monitor
+# Pulse — Live HTTP Uptime & Latency Monitor
 
-A full-stack HTTP uptime monitor, latency telemetry dashboard, and public status page backed by **PostgreSQL (Neon)** and **Next.js 15**.
+A public, real-time HTTP uptime monitor and latency telemetry board backed by **PostgreSQL (Neon)** and **Next.js 15**.
 
 ## Features
-- **Public Read-Only Status Page (`/`):** Real-time system health summary, 30-day daily uptime bars, latency sparklines, p50/p95 telemetry, group filtering, and incident history timeline.
-- **Live Server-Side Health Probing:** Executes real HTTP `GET` checks with SSRF protection (blocking private/loopback IP ranges), measuring response codes and latency in milliseconds and storing every check in PostgreSQL.
-- **Operator Console (1-Click Demo Login):** Sign in as Demo Operator to trigger on-demand health checks across all services, add/remove HTTPS monitors, and publish or resolve incidents.
-- **Scheduled Monitoring:** Automated `/api/cron/check` endpoint configured via Vercel Cron.
+- **100% Real Telemetry:** Every uptime percentage, latency measurement, and history bar comes directly from real server-side HTTP probes persisted in PostgreSQL—zero simulated history or fabricated incidents.
+- **Live Endpoint Checker:** Test any public HTTPS URL on demand to inspect HTTP status code, latency (ms), server header, and cache status, or add it to the monitored board (with SSRF protection blocking private/loopback IP ranges).
+- **On-Demand & Scheduled Probing:** Re-probe individual services or the entire fleet on demand (with cooldown protection), plus daily automated checks via Vercel Cron (`/api/cron/check`).
 
 ## Stack
 Next.js 15 (App Router) · TypeScript · PostgreSQL (`pg` / Neon) · Recharts · Tailwind CSS

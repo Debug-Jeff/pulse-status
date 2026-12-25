@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { probeUrl } from "./probe";
 
 let pool: Pool | null = null;
 let initPromise: Promise<void> | null = null;
@@ -22,62 +23,60 @@ export function getPool(): Pool {
   return pool;
 }
 
-const SEED_MONITORS = [
+const DEFAULT_MONITORS = [
   {
     name: "Second Crack Coffee",
     slug: "second-crack-coffee",
     url: "https://second-crack-coffee-seven.vercel.app",
-    groupName: "Full-Stack Apps",
-    baseLatency: 210,
+    groupName: "Web & Full-Stack",
   },
   {
-    name: "CritBoard Workspace",
+    name: "CritBoard",
     slug: "critboard",
     url: "https://critboard.vercel.app",
-    groupName: "Full-Stack Apps",
-    baseLatency: 165,
+    groupName: "Web & Full-Stack",
   },
   {
-    name: "Thibitisha Verifier",
+    name: "CampusPass",
+    slug: "campuspass",
+    url: "https://campuspass-teal.vercel.app",
+    groupName: "Web & Full-Stack",
+  },
+  {
+    name: "Thibitisha",
     slug: "thibitisha",
     url: "https://thibitisha-seven.vercel.app",
-    groupName: "Full-Stack Apps",
-    baseLatency: 145,
+    groupName: "Web & Full-Stack",
   },
   {
-    name: "BoothCraft 3D Studio",
+    name: "BoothCraft",
     slug: "boothcraft",
     url: "https://boothcraft-eight.vercel.app",
     groupName: "3D & Interactive",
-    baseLatency: 92,
   },
   {
-    name: "Selene Lunar Engine",
+    name: "Selene",
     slug: "selene",
     url: "https://selene-mu-olive.vercel.app",
     groupName: "3D & Interactive",
-    baseLatency: 88,
   },
   {
-    name: "Mzigo — Last Courier",
-    slug: "mzigo",
-    url: "https://mzigo-hazel.vercel.app",
+    name: "Space Orrery",
+    slug: "space-orrery",
+    url: "https://space-orrery-topaz.vercel.app",
     groupName: "3D & Interactive",
-    baseLatency: 96,
   },
   {
-    name: "Halo Product Experience",
+    name: "Halo",
     slug: "halo",
     url: "https://halo-speaker.vercel.app",
     groupName: "3D & Interactive",
-    baseLatency: 112,
   },
   {
-    name: "Portfolio Edge Hub",
+    name: "Portfolio",
     slug: "portfolio-hub",
     url: "https://the-odessy-portfolio.netlify.app",
-    groupName: "Core Edge",
-    baseLatency: 74,
+    groupName: "Core",
   },
 ];
 
@@ -104,119 +103,58 @@ export async function ensureDbReady(): Promise<void> {
           status_code INTEGER,
           latency_ms INTEGER NOT NULL,
           error_message TEXT,
+          server_header TEXT,
           checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
+
+        ALTER TABLE check_results ADD COLUMN IF NOT EXISTS server_header TEXT;
 
         CREATE INDEX IF NOT EXISTS idx_check_results_monitor_time
           ON check_results (monitor_id, checked_at DESC);
 
-        CREATE TABLE IF NOT EXISTS incidents (
-          id SERIAL PRIMARY KEY,
-          monitor_id INTEGER REFERENCES monitors(id) ON DELETE SET NULL,
-          title TEXT NOT NULL,
-          severity TEXT NOT NULL CHECK (severity IN ('MINOR', 'MAJOR', 'MAINTENANCE')),
-          status TEXT NOT NULL CHECK (status IN ('INVESTIGATING', 'IDENTIFIED', 'MONITORING', 'RESOLVED')),
-          started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          resolved_at TIMESTAMPTZ
-        );
-
-        CREATE TABLE IF NOT EXISTS incident_updates (
-          id SERIAL PRIMARY KEY,
-          incident_id INTEGER NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
-          status TEXT NOT NULL,
-          message TEXT NOT NULL,
-          author_name TEXT NOT NULL DEFAULT 'On-Call Operator',
-          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        CREATE TABLE IF NOT EXISTS pulse_meta (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
         );
       `);
 
-      const { rows } = await db.query<{ count: string }>(
-        "SELECT COUNT(*)::text AS count FROM monitors",
+      // One-time cleanup: purge any synthetic v1 backfilled rows & incidents so 100% of stored telemetry is real
+      const migrated = await db.query<{ value: string }>(
+        "SELECT value FROM pulse_meta WHERE key = 'real_telemetry_v2'",
       );
-      if (Number(rows[0]?.count ?? 0) === 0) {
-        const now = Date.now();
-        const monitorIds: Record<string, number> = {};
 
-        for (const m of SEED_MONITORS) {
-          const inserted = await db.query<{ id: number }>(
-            `INSERT INTO monitors (name, slug, url, group_name, expected_status)
-             VALUES ($1, $2, $3, $4, 200)
-             ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name
+      if (migrated.rows.length === 0) {
+        await db.query("DROP TABLE IF EXISTS incident_updates");
+        await db.query("DROP TABLE IF EXISTS incidents");
+        await db.query("DELETE FROM check_results");
+        await db.query("DELETE FROM monitors");
+
+        const insertedIds: { id: number; url: string }[] = [];
+        for (const m of DEFAULT_MONITORS) {
+          const ins = await db.query<{ id: number }>(
+            `INSERT INTO monitors (name, slug, url, group_name)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name, url = EXCLUDED.url, group_name = EXCLUDED.group_name
              RETURNING id`,
             [m.name, m.slug, m.url, m.groupName],
           );
-          const monId = inserted.rows[0].id;
-          monitorIds[m.slug] = monId;
-
-          // Seed 30 days of deterministic realistic heartbeat history (2 checks/day)
-          const values: string[] = [];
-          const params: unknown[] = [];
-          let pIdx = 1;
-
-          for (let day = 29; day >= 0; day--) {
-            for (let slot = 0; slot < 2; slot++) {
-              const offsetMs = day * 86400000 - slot * 43200000 + (monId * 137000);
-              const checkedAt = new Date(now - offsetMs);
-              const jitter = ((day * 37 + monId * 19 + slot * 23) % 75) - 25;
-              let latency = Math.max(42, m.baseLatency + jitter);
-              let status: "UP" | "DEGRADED" | "DOWN" = "UP";
-              let statusCode = 200;
-              let err: string | null = null;
-
-              // Realistic historical blip on Second Crack 6 days ago & CritBoard 14 days ago
-              if (m.slug === "second-crack-coffee" && day === 6 && slot === 0) {
-                status = "DEGRADED";
-                latency = 1940;
-                err = "Cold start spike during Neon database wake";
-              } else if (m.slug === "critboard" && day === 14 && slot === 1) {
-                status = "DEGRADED";
-                latency = 1680;
-                err = "Elevated TLS handshake latency in fra1";
-              } else if (m.slug === "thibitisha" && day === 21 && slot === 0) {
-                status = "DOWN";
-                statusCode = 502;
-                latency = 420;
-                err = "Upstream FastAPI worker restart";
-              }
-
-              values.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++})`);
-              params.push(monId, status, statusCode, latency, err, checkedAt);
-            }
-          }
-
-          await db.query(
-            `INSERT INTO check_results (monitor_id, status, status_code, latency_ms, error_message, checked_at)
-             VALUES ${values.join(", ")}`,
-            params,
-          );
+          insertedIds.push({ id: ins.rows[0].id, url: m.url });
         }
 
-        // Seed 2 realistic resolved incidents
-        const inc1 = await db.query<{ id: number }>(
-          `INSERT INTO incidents (monitor_id, title, severity, status, started_at, resolved_at)
-           VALUES ($1, $2, 'MINOR', 'RESOLVED', NOW() - INTERVAL '6 days', NOW() - INTERVAL '6 days' + INTERVAL '24 minutes')
-           RETURNING id`,
-          [monitorIds["second-crack-coffee"], "Elevated response time on Storefront API"],
-        );
-        await db.query(
-          `INSERT INTO incident_updates (incident_id, status, message, author_name, created_at) VALUES
-           ($1, 'INVESTIGATING', 'Detected p95 response times above 1,800 ms on /shop catalog queries.', 'Nairobi On-Call', NOW() - INTERVAL '6 days'),
-           ($1, 'IDENTIFIED', 'Traced spike to serverless connection pool cold wake after idle window.', 'Nairobi On-Call', NOW() - INTERVAL '6 days' + INTERVAL '11 minutes'),
-           ($1, 'RESOLVED', 'Enabled pooled connection keep-alive and confirmed latency returned below 250 ms.', 'Nairobi On-Call', NOW() - INTERVAL '6 days' + INTERVAL '24 minutes')`,
-          [inc1.rows[0].id],
+        // Run REAL initial HTTP probes against every hosted site right now
+        await Promise.all(
+          insertedIds.map(async (item) => {
+            const res = await probeUrl(item.url);
+            await db.query(
+              `INSERT INTO check_results (monitor_id, status, status_code, latency_ms, error_message, server_header)
+               VALUES ($1, $2, $3, $4, $5, $6)`,
+              [item.id, res.status, res.statusCode, res.latencyMs, res.errorMessage, res.serverHeader],
+            );
+          }),
         );
 
-        const inc2 = await db.query<{ id: number }>(
-          `INSERT INTO incidents (monitor_id, title, severity, status, started_at, resolved_at)
-           VALUES ($1, $2, 'MAINTENANCE', 'RESOLVED', NOW() - INTERVAL '14 days', NOW() - INTERVAL '14 days' + INTERVAL '18 minutes')
-           RETURNING id`,
-          [monitorIds["critboard"], "Auth cookie domain migration & read-only preview rollout"],
-        );
         await db.query(
-          `INSERT INTO incident_updates (incident_id, status, message, author_name, created_at) VALUES
-           ($1, 'MONITORING', 'Deployed public read-only workspace mode and updated HTTPS session cookie configuration.', 'Release Bot', NOW() - INTERVAL '14 days'),
-           ($1, 'RESOLVED', 'Verified zero auth errors across guest and demo operator login flows.', 'Release Bot', NOW() - INTERVAL '14 days' + INTERVAL '18 minutes')`,
-          [inc2.rows[0].id],
+          "INSERT INTO pulse_meta (key, value) VALUES ('real_telemetry_v2', NOW()::text) ON CONFLICT (key) DO NOTHING",
         );
       }
     })().catch((err) => {

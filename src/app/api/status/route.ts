@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { ensureDbReady, getPool } from "@/lib/db";
-import { getOperatorSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +14,6 @@ export async function GET() {
   try {
     await ensureDbReady();
     const db = getPool();
-    const session = await getOperatorSession();
 
     const monitorsRes = await db.query<{
       id: number;
@@ -23,10 +21,8 @@ export async function GET() {
       slug: string;
       url: string;
       group_name: string;
-      expected_status: number;
-      active: boolean;
       created_at: Date;
-    }>("SELECT * FROM monitors WHERE active = TRUE ORDER BY id ASC");
+    }>("SELECT id, name, slug, url, group_name, created_at FROM monitors WHERE active = TRUE ORDER BY id ASC");
 
     const checksRes = await db.query<{
       id: number;
@@ -35,46 +31,13 @@ export async function GET() {
       status_code: number | null;
       latency_ms: number;
       error_message: string | null;
+      server_header: string | null;
       checked_at: Date;
     }>(
-      `SELECT id, monitor_id, status, status_code, latency_ms, error_message, checked_at
+      `SELECT id, monitor_id, status, status_code, latency_ms, error_message, server_header, checked_at
        FROM check_results
-       WHERE checked_at >= NOW() - INTERVAL '30 days'
        ORDER BY checked_at ASC`,
     );
-
-    const incidentsRes = await db.query<{
-      id: number;
-      monitor_id: number | null;
-      monitor_name: string | null;
-      title: string;
-      severity: "MINOR" | "MAJOR" | "MAINTENANCE";
-      status: "INVESTIGATING" | "IDENTIFIED" | "MONITORING" | "RESOLVED";
-      started_at: Date;
-      resolved_at: Date | null;
-    }>(
-      `SELECT i.*, m.name AS monitor_name
-       FROM incidents i
-       LEFT JOIN monitors m ON m.id = i.monitor_id
-       ORDER BY i.started_at DESC
-       LIMIT 12`,
-    );
-
-    const updatesRes = await db.query<{
-      id: number;
-      incident_id: number;
-      status: string;
-      message: string;
-      author_name: string;
-      created_at: Date;
-    }>("SELECT * FROM incident_updates ORDER BY created_at DESC");
-
-    const updatesByIncident = new Map<number, typeof updatesRes.rows>();
-    for (const u of updatesRes.rows) {
-      const list = updatesByIncident.get(u.incident_id) ?? [];
-      list.push(u);
-      updatesByIncident.set(u.incident_id, list);
-    }
 
     const checksByMonitor = new Map<number, typeof checksRes.rows>();
     for (const c of checksRes.rows) {
@@ -82,9 +45,6 @@ export async function GET() {
       list.push(c);
       checksByMonitor.set(c.monitor_id, list);
     }
-
-    const todayStart = new Date();
-    todayStart.setUTCHours(0, 0, 0, 0);
 
     const monitors = monitorsRes.rows.map((m) => {
       const checks = checksByMonitor.get(m.id) ?? [];
@@ -96,33 +56,30 @@ export async function GET() {
       const p50Ms = computePercentile(latencies, 50);
       const p95Ms = computePercentile(latencies, 95);
 
-      // Build 30 daily buckets
-      const dailyBars = Array.from({ length: 30 }, (_, idx) => {
-        const dayOffset = 29 - idx;
-        const dStart = new Date(todayStart.getTime() - dayOffset * 86400000);
-        const dEnd = new Date(dStart.getTime() + 86400000);
-        const dayChecks = checks.filter(
-          (c) => c.checked_at >= dStart && c.checked_at < dEnd,
-        );
-        const dateStr = dStart.toISOString().slice(0, 10);
-        if (dayChecks.length === 0) {
-          return { date: dateStr, status: "NO_DATA" as const, avgMs: 0, checks: 0 };
-        }
-        const hasDown = dayChecks.some((c) => c.status === "DOWN");
-        const hasDegraded = dayChecks.some((c) => c.status === "DEGRADED");
-        const avgMs = Math.round(
-          dayChecks.reduce((acc, c) => acc + c.latency_ms, 0) / dayChecks.length,
-        );
-        return {
-          date: dateStr,
-          status: hasDown ? ("DOWN" as const) : hasDegraded ? ("DEGRADED" as const) : ("UP" as const),
-          avgMs,
-          checks: dayChecks.length,
-        };
-      });
+      // Show up to last 30 REAL recorded checks (left-padded with EMPTY slots so no fake history is ever fabricated)
+      const recent30 = checks.slice(-30);
+      const emptyPadCount = Math.max(0, 30 - recent30.length);
+      const historyBars = [
+        ...Array.from({ length: emptyPadCount }, (_, i) => ({
+          id: `empty-${i}`,
+          status: "EMPTY" as const,
+          latencyMs: 0,
+          statusCode: null as number | null,
+          checkedAt: null as string | null,
+          errorMessage: null as string | null,
+        })),
+        ...recent30.map((c) => ({
+          id: String(c.id),
+          status: c.status,
+          latencyMs: c.latency_ms,
+          statusCode: c.status_code,
+          checkedAt: c.checked_at.toISOString(),
+          errorMessage: c.error_message,
+        })),
+      ];
 
-      const recentSeries = checks.slice(-18).map((c) => ({
-        time: c.checked_at.toISOString().slice(5, 16).replace("T", " "),
+      const recentSeries = checks.slice(-24).map((c) => ({
+        time: c.checked_at.toISOString().slice(11, 19),
         ms: c.latency_ms,
         status: c.status,
         code: c.status_code,
@@ -135,22 +92,22 @@ export async function GET() {
         url: m.url,
         groupName: m.group_name,
         currentStatus: latest?.status ?? "UP",
-        lastStatusCode: latest?.status_code ?? 200,
+        lastStatusCode: latest?.status_code ?? null,
         lastLatencyMs: latest?.latency_ms ?? 0,
         lastCheckedAt: latest?.checked_at.toISOString() ?? m.created_at.toISOString(),
         lastError: latest?.error_message ?? null,
+        serverHeader: latest?.server_header ?? null,
+        totalChecks: total,
         uptimePct,
         p50Ms,
         p95Ms,
-        dailyBars,
+        historyBars,
         recentSeries,
       };
     });
 
-    const activeIncidents = incidentsRes.rows.filter((i) => i.status !== "RESOLVED");
     const anyDown = monitors.some((m) => m.currentStatus === "DOWN");
-    const anyDegraded =
-      monitors.some((m) => m.currentStatus === "DEGRADED") || activeIncidents.length > 0;
+    const anyDegraded = monitors.some((m) => m.currentStatus === "DEGRADED");
     const overallStatus = anyDown ? "OUTAGE" : anyDegraded ? "DEGRADED" : "OPERATIONAL";
 
     const overallUptime =
@@ -165,30 +122,15 @@ export async function GET() {
         ? Math.round(monitors.reduce((s, m) => s + m.p95Ms, 0) / monitors.length)
         : 0;
 
+    const totalProbes = checksRes.rows.length;
+
     return NextResponse.json({
       overallStatus,
       overallUptime,
       avgP95,
       monitorCount: monitors.length,
-      operator: session,
+      totalProbes,
       monitors,
-      incidents: incidentsRes.rows.map((i) => ({
-        id: i.id,
-        monitorId: i.monitor_id,
-        monitorName: i.monitor_name,
-        title: i.title,
-        severity: i.severity,
-        status: i.status,
-        startedAt: i.started_at.toISOString(),
-        resolvedAt: i.resolved_at?.toISOString() ?? null,
-        updates: (updatesByIncident.get(i.id) ?? []).map((u) => ({
-          id: u.id,
-          status: u.status,
-          message: u.message,
-          authorName: u.author_name,
-          createdAt: u.created_at.toISOString(),
-        })),
-      })),
     });
   } catch (err) {
     console.error("[pulse] status error:", err);
