@@ -222,7 +222,7 @@ export default function PulseDashboard() {
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
-        <div className="flex items-center gap-2.5 text-sm text-stone-500">
+        <div className="flex items-center gap-2.5 text-sm text-muted">
           <Loader2 className="h-4 w-4 animate-spin" />
           Running live telemetry checks...
         </div>
@@ -233,13 +233,13 @@ export default function PulseDashboard() {
   if (error || !data) {
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
-        <div className="max-w-md rounded-2xl border border-stone-200 bg-white p-6 text-center shadow-sm">
-          <AlertTriangle className="mx-auto mb-3 h-8 w-8 text-amber-600" />
+        <div className="max-w-md rounded-2xl border border-line surface p-6 text-center shadow-sm">
+          <AlertTriangle className="mx-auto mb-3 h-8 w-8 text-warn" />
           <h1 className="text-lg font-semibold">Telemetry unavailable</h1>
-          <p className="mt-1 text-sm text-stone-500">{error}</p>
+          <p className="mt-1 text-sm text-muted">{error}</p>
           <button
             onClick={loadStatus}
-            className="mt-4 rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-white"
+            className="mt-4 rounded-full bg-btn px-4 py-2 text-xs font-medium text-btn-ink"
           >
             Retry
           </button>
@@ -258,26 +258,26 @@ export default function PulseDashboard() {
     OPERATIONAL: {
       label: "All Systems Operational",
       sub: "Every monitored endpoint responded with a healthy HTTP status on its latest live check.",
-      pill: "bg-emerald-50 text-emerald-700 border-emerald-200",
-      dot: "bg-emerald-500",
+      pill: "bg-ok/15 text-ok border-ok/40",
+      dot: "bg-ok",
       icon: CheckCircle2,
-      iconColor: "text-emerald-600",
+      iconColor: "text-ok",
     },
     DEGRADED: {
       label: "Elevated Response Latency",
       sub: "One or more endpoints exceeded the 2,500 ms latency threshold on its latest check.",
-      pill: "bg-amber-50 text-amber-800 border-amber-200",
-      dot: "bg-amber-500",
+      pill: "bg-warn/15 text-warn border-warn/40",
+      dot: "bg-warn",
       icon: AlertTriangle,
-      iconColor: "text-amber-600",
+      iconColor: "text-warn",
     },
     OUTAGE: {
       label: "Endpoint Disruption Detected",
       sub: "One or more monitored URLs failed their latest live HTTP health probe.",
-      pill: "bg-red-50 text-red-700 border-red-200",
-      dot: "bg-red-500",
+      pill: "bg-bad/15 text-bad border-bad/40",
+      dot: "bg-bad",
       icon: XCircle,
-      iconColor: "text-red-600",
+      iconColor: "text-bad",
     },
   }[data.overallStatus];
 
@@ -286,27 +286,27 @@ export default function PulseDashboard() {
   return (
     <div className="min-h-screen pb-16">
       {/* Clean Header */}
-      <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-[#f7f6f2]/90 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-line bg-page/90 backdrop-blur">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-stone-900 text-emerald-400">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-btn text-btn-ink">
               <Activity className="h-4 w-4" />
             </div>
             <div>
-              <h1 className="text-base font-bold tracking-tight text-stone-900">Pulse</h1>
-              <p className="text-[11px] text-stone-500">Live HTTP Uptime &amp; Latency Monitor</p>
+              <h1 className="text-base font-bold tracking-tight text-ink">Pulse</h1>
+              <p className="text-[11px] text-muted">Live HTTP Uptime &amp; Latency Monitor</p>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5">
-            <span className="hidden items-center gap-1.5 font-mono text-xs text-stone-500 sm:inline-flex">
+            <span className="hidden items-center gap-1.5 text-xs text-muted sm:inline-flex">
               <span className={`h-2 w-2 rounded-full ${statusConfig.dot}`} />
               Last check: {data.monitors[0] ? formatAgo(data.monitors[0].lastCheckedAt) : "—"}
             </span>
             <button
               onClick={handlePingAll}
               disabled={checkingAll}
-              className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-stone-800 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-full bg-btn px-3.5 py-1.5 text-xs font-medium text-btn-ink transition hover:bg-btn-hover disabled:opacity-60"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${checkingAll ? "animate-spin" : ""}`} />
               {checkingAll ? "Probing all..." : "Check All Now"}
@@ -317,22 +317,22 @@ export default function PulseDashboard() {
 
       {/* Toast */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 rounded-xl border border-stone-800 bg-stone-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg">
+        <div className="fixed bottom-5 right-5 z-50 rounded-xl border border-line bg-btn px-4 py-2.5 text-xs font-medium text-btn-ink shadow-lg">
           {toast}
         </div>
       )}
 
       <main className="mx-auto max-w-5xl space-y-6 px-4 pt-8 sm:px-6">
         {/* Overall Health Banner */}
-        <section className="rounded-2xl border border-stone-200 bg-white p-6 shadow-xs">
+        <section className="rounded-2xl border border-line surface p-6 shadow-xs">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3.5">
               <OverallIcon className={`mt-0.5 h-7 w-7 shrink-0 ${statusConfig.iconColor}`} />
               <div>
-                <h2 className="text-xl font-semibold tracking-tight text-stone-900">
+                <h2 className="text-xl font-semibold tracking-tight text-ink">
                   {statusConfig.label}
                 </h2>
-                <p className="mt-0.5 text-sm text-stone-500">{statusConfig.sub}</p>
+                <p className="mt-0.5 text-sm text-muted">{statusConfig.sub}</p>
               </div>
             </div>
             <span
@@ -343,36 +343,36 @@ export default function PulseDashboard() {
             </span>
           </div>
 
-          <div className="mt-6 grid grid-cols-2 gap-3 border-t border-stone-100 pt-5 sm:grid-cols-4">
-            <div className="rounded-xl bg-stone-50/80 p-3.5">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-stone-500">
+          <div className="mt-6 grid grid-cols-2 gap-3 border-t border-line pt-5 sm:grid-cols-4">
+            <div className="rounded-xl bg-fill p-3.5">
+              <p className="text-[11px] font-medium text-muted">
                 Measured Uptime
               </p>
-              <p className="mt-1 font-mono text-2xl font-semibold text-stone-900">
+              <p className="mt-1 text-2xl font-semibold text-ink">
                 {data.overallUptime}%
               </p>
             </div>
-            <div className="rounded-xl bg-stone-50/80 p-3.5">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-stone-500">
+            <div className="rounded-xl bg-fill p-3.5">
+              <p className="text-[11px] font-medium text-muted">
                 Fleet Avg p95
               </p>
-              <p className="mt-1 font-mono text-2xl font-semibold text-stone-900">
-                {data.avgP95} <span className="text-sm font-normal text-stone-500">ms</span>
+              <p className="mt-1 text-2xl font-semibold text-ink">
+                {data.avgP95} <span className="text-sm font-normal text-muted">ms</span>
               </p>
             </div>
-            <div className="rounded-xl bg-stone-50/80 p-3.5">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-stone-500">
+            <div className="rounded-xl bg-fill p-3.5">
+              <p className="text-[11px] font-medium text-muted">
                 Active Endpoints
               </p>
-              <p className="mt-1 font-mono text-2xl font-semibold text-stone-900">
+              <p className="mt-1 text-2xl font-semibold text-ink">
                 {data.monitorCount}
               </p>
             </div>
-            <div className="rounded-xl bg-stone-50/80 p-3.5">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-stone-500">
+            <div className="rounded-xl bg-fill p-3.5">
+              <p className="text-[11px] font-medium text-muted">
                 Recorded Probes
               </p>
-              <p className="mt-1 font-mono text-2xl font-semibold text-stone-900">
+              <p className="mt-1 text-2xl font-semibold text-ink">
                 {data.totalProbes}
               </p>
             </div>
@@ -380,14 +380,14 @@ export default function PulseDashboard() {
         </section>
 
         {/* Live Public URL Prober */}
-        <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
+        <section className="rounded-2xl border border-line surface p-5 shadow-xs">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-stone-900">
-                <Globe className="h-4 w-4 text-emerald-600" />
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
+                <Globe className="h-4 w-4 text-ok" />
                 Live Endpoint Checker
               </h3>
-              <p className="mt-0.5 text-xs text-stone-500">
+              <p className="mt-0.5 text-xs text-muted">
                 Run a real server-side HTTP check against any public HTTPS site to inspect status, latency, and headers.
               </p>
             </div>
@@ -398,12 +398,12 @@ export default function PulseDashboard() {
               value={probeInput}
               onChange={(e) => setProbeInput(e.target.value)}
               placeholder="https://example.com"
-              className="flex-1 rounded-xl border border-stone-300 bg-stone-50/50 px-3.5 py-2.5 font-mono text-sm outline-none focus:border-stone-900 focus:bg-white"
+              className="flex-1 rounded-xl border border-line bg-field placeholder:text-muted px-3.5 py-2.5 text-sm outline-none focus:border-btn"
             />
             <button
               type="submit"
               disabled={probingCustom}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-stone-900 px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-stone-800 disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-btn px-5 py-2.5 text-xs font-semibold text-btn-ink transition hover:bg-btn-hover disabled:opacity-60"
             >
               {probingCustom ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -415,40 +415,40 @@ export default function PulseDashboard() {
           </form>
 
           {probeError && (
-            <p className="mt-2.5 text-xs text-red-600">{probeError}</p>
+            <p className="mt-2.5 text-xs text-bad">{probeError}</p>
           )}
 
           {customResult && (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-xs">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-fill p-3.5 text-xs">
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     className={`rounded-full px-2 py-0.5 font-semibold ${
                       customResult.status === "UP"
-                        ? "bg-emerald-100 text-emerald-800"
+                        ? "bg-ok/15 text-ok"
                         : customResult.status === "DEGRADED"
-                          ? "bg-amber-100 text-amber-800"
-                          : "bg-red-100 text-red-700"
+                          ? "bg-warn/15 text-warn"
+                          : "bg-bad/15 text-bad"
                     }`}
                   >
                     {customResult.status} · HTTP {customResult.statusCode ?? "ERR"}
                   </span>
-                  <span className="font-mono font-semibold text-stone-900">
+                  <span className="font-semibold text-ink">
                     {customResult.latencyMs} ms
                   </span>
                   {customResult.serverHeader && (
-                    <span className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 font-mono text-[11px] text-stone-600 border border-stone-200">
+                    <span className="inline-flex items-center gap-1 rounded bg-field px-2 py-0.5 text-[11px] text-soft border border-line">
                       <Server className="h-3 w-3" />
                       {customResult.serverHeader}
                     </span>
                   )}
                   {customResult.cacheHeader && (
-                    <span className="rounded bg-white px-2 py-0.5 font-mono text-[11px] text-stone-600 border border-stone-200">
+                    <span className="rounded bg-field px-2 py-0.5 text-[11px] text-soft border border-line">
                       cache: {customResult.cacheHeader}
                     </span>
                   )}
                 </div>
-                <p className="font-mono text-[11px] text-stone-500">
+                <p className="text-[11px] text-muted">
                   {customResult.finalUrl}
                   {customResult.errorMessage ? ` — ${customResult.errorMessage}` : ""}
                 </p>
@@ -457,7 +457,7 @@ export default function PulseDashboard() {
                 type="button"
                 onClick={handleTrackCustomUrl}
                 disabled={addingCustom}
-                className="inline-flex items-center gap-1 rounded-full border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-full border border-line bg-field px-3 py-1.5 text-xs font-medium text-ink hover:bg-fill disabled:opacity-50"
               >
                 <Plus className="h-3.5 w-3.5" />
                 {addingCustom ? "Adding..." : "Track on board"}
@@ -469,7 +469,7 @@ export default function PulseDashboard() {
         {/* Monitored Services */}
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-base font-semibold text-stone-900">Monitored Endpoints</h3>
+            <h3 className="text-base font-semibold text-ink">Monitored Endpoints</h3>
             <div className="flex flex-wrap items-center gap-1.5">
               {groups.map((g) => (
                 <button
@@ -477,8 +477,8 @@ export default function PulseDashboard() {
                   onClick={() => setGroupFilter(g)}
                   className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
                     groupFilter === g
-                      ? "border-stone-900 bg-stone-900 text-white"
-                      : "border-stone-200 bg-white text-stone-600 hover:border-stone-300 hover:text-stone-900"
+                      ? "border-btn bg-btn text-btn-ink"
+                      : "border-line bg-field text-soft hover:border-muted hover:text-ink"
                   }`}
                 >
                   {g === "ALL" ? `All (${data.monitors.length})` : g}
@@ -492,33 +492,33 @@ export default function PulseDashboard() {
               const isExpanded = expandedId === m.id;
               const badgeColor =
                 m.currentStatus === "UP"
-                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  ? "bg-ok/15 text-ok border-ok/40"
                   : m.currentStatus === "DEGRADED"
-                    ? "bg-amber-50 text-amber-800 border-amber-200"
-                    : "bg-red-50 text-red-700 border-red-200";
+                    ? "bg-warn/15 text-warn border-warn/40"
+                    : "bg-bad/15 text-bad border-bad/40";
               const dotColor =
                 m.currentStatus === "UP"
-                  ? "bg-emerald-500"
+                  ? "bg-ok"
                   : m.currentStatus === "DEGRADED"
-                    ? "bg-amber-500"
-                    : "bg-red-500";
+                    ? "bg-warn"
+                    : "bg-bad";
 
               return (
                 <div
                   key={m.id}
-                  className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs transition hover:border-stone-300"
+                  className="overflow-hidden rounded-2xl border border-line surface shadow-xs transition hover:border-muted"
                 >
                   <div className="p-4 sm:p-5">
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className={`h-2 w-2 rounded-full ${dotColor}`} />
-                          <h4 className="font-semibold text-stone-900">{m.name}</h4>
-                          <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600">
+                          <h4 className="font-semibold text-ink">{m.name}</h4>
+                          <span className="rounded-md bg-fill px-2 py-0.5 text-[11px] font-medium text-soft">
                             {m.groupName}
                           </span>
                           <span
-                            className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium ${badgeColor}`}
+                            className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${badgeColor}`}
                           >
                             {m.currentStatus}
                             {m.lastStatusCode ? ` · ${m.lastStatusCode}` : ""}
@@ -529,25 +529,25 @@ export default function PulseDashboard() {
                             href={m.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-mono text-xs text-stone-500 hover:text-stone-900"
+                            className="inline-flex items-center gap-1 text-xs text-muted hover:text-ink"
                           >
                             {m.url.replace("https://", "")}
                             <ExternalLink className="h-3 w-3" />
                           </a>
                           {m.serverHeader && (
-                            <span className="font-mono text-[11px] text-stone-400">
+                            <span className="text-[11px] text-muted">
                               · {m.serverHeader}
                             </span>
                           )}
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2.5">
-                        <div className="text-right font-mono">
-                          <p className="text-sm font-semibold text-stone-900">
+                      <div className="flex w-full items-center gap-2.5 sm:w-auto">
+                        <div className="mr-auto sm:mr-0 sm:text-right">
+                          <p className="text-sm font-semibold text-ink">
                             {m.lastLatencyMs} ms
                           </p>
-                          <p className="text-[11px] text-stone-500">
+                          <p className="text-[11px] text-muted">
                             {m.uptimePct}% · {m.totalChecks}{" "}
                             {m.totalChecks === 1 ? "check" : "checks"}
                           </p>
@@ -557,7 +557,7 @@ export default function PulseDashboard() {
                           onClick={() => handlePingOne(m.id, m.name)}
                           disabled={checkingId === m.id}
                           title="Run a live HTTP probe now"
-                          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-stone-200 bg-stone-50 px-3 text-xs font-medium text-stone-800 transition hover:bg-stone-100 disabled:opacity-60"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-fill px-3 text-xs font-medium text-ink transition hover:bg-fill disabled:opacity-60"
                         >
                           <RefreshCw
                             className={`h-3.5 w-3.5 ${checkingId === m.id ? "animate-spin" : ""}`}
@@ -568,7 +568,7 @@ export default function PulseDashboard() {
                         <button
                           onClick={() => setExpandedId(isExpanded ? null : m.id)}
                           aria-label="Toggle latency chart"
-                          className="flex h-8 w-8 items-center justify-center rounded-full border border-stone-200 text-stone-500 transition hover:bg-stone-50 hover:text-stone-900"
+                          className="flex h-8 w-8 items-center justify-center rounded-full border border-line text-muted transition hover:bg-fill hover:text-ink"
                         >
                           {isExpanded ? (
                             <ChevronUp className="h-4 w-4" />
@@ -585,12 +585,12 @@ export default function PulseDashboard() {
                         {m.historyBars.map((bar) => {
                           const barBg =
                             bar.status === "UP"
-                              ? "bg-emerald-500 hover:bg-emerald-600"
+                              ? "bg-ok hover:opacity-80"
                               : bar.status === "DEGRADED"
-                                ? "bg-amber-400 hover:bg-amber-500"
+                                ? "bg-warn hover:opacity-80"
                                 : bar.status === "DOWN"
-                                  ? "bg-red-500 hover:bg-red-600"
-                                  : "bg-stone-100";
+                                  ? "bg-bad hover:opacity-80"
+                                  : "bg-fill";
                           const tip =
                             bar.status === "EMPTY"
                               ? "Awaiting future scheduled or manual probe"
@@ -604,7 +604,7 @@ export default function PulseDashboard() {
                           );
                         })}
                       </div>
-                      <div className="mt-1.5 flex justify-between text-[11px] text-stone-400">
+                      <div className="mt-1.5 flex justify-between text-[11px] text-muted">
                         <span>Last 30 real checks (oldest → newest)</span>
                         <span>Last probed {formatAgo(m.lastCheckedAt)}</span>
                       </div>
@@ -613,27 +613,27 @@ export default function PulseDashboard() {
 
                   {/* Expanded Real Telemetry Chart */}
                   {isExpanded && (
-                    <div className="border-t border-stone-100 bg-stone-50/70 px-4 py-4 sm:px-5">
-                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600">
-                        <span className="font-medium text-stone-900">
+                    <div className="border-t border-line bg-fill px-4 py-4 sm:px-5">
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-soft">
+                        <span className="font-medium text-ink">
                           Measured Response Time (ms)
                         </span>
-                        <div className="flex items-center gap-4 font-mono">
+                        <div className="flex items-center gap-4 ">
                           <span>p50: {m.p50Ms} ms</span>
                           <span>p95: {m.p95Ms} ms</span>
                           <span>Samples: {m.totalChecks}</span>
                         </div>
                       </div>
                       {m.recentSeries.length < 2 ? (
-                        <div className="flex items-center justify-between rounded-xl border border-stone-200 bg-white px-4 py-5 text-xs text-stone-500">
+                        <div className="flex items-center justify-between rounded-xl border border-line bg-field px-4 py-5 text-xs text-muted">
                           <span>
                             Only {m.recentSeries.length} live sample recorded so far ({m.lastLatencyMs} ms). Click{" "}
-                            <strong className="text-stone-800">Probe</strong> to record another live measurement.
+                            <strong className="text-ink">Probe</strong> to record another live measurement.
                           </span>
                           <button
                             onClick={() => handlePingOne(m.id, m.name)}
                             disabled={checkingId === m.id}
-                            className="rounded-full bg-stone-900 px-3 py-1.5 text-xs font-medium text-white"
+                            className="rounded-full bg-btn px-3 py-1.5 text-xs font-medium text-btn-ink"
                           >
                             Probe now
                           </button>
@@ -647,36 +647,36 @@ export default function PulseDashboard() {
                             >
                               <defs>
                                 <linearGradient id={`grad-${m.id}`} x1="0" y1="0" x2="0" y2="1">
-                                  <stop offset="5%" stopColor="#059669" stopOpacity={0.28} />
-                                  <stop offset="95%" stopColor="#059669" stopOpacity={0.02} />
+                                  <stop offset="5%" stopColor="#4BE3A0" stopOpacity={0.28} />
+                                  <stop offset="95%" stopColor="#4BE3A0" stopOpacity={0.02} />
                                 </linearGradient>
                               </defs>
-                              <CartesianGrid strokeDasharray="3 3" stroke="#e7e5e4" />
+                              <CartesianGrid strokeDasharray="3 3" stroke="#3049B5" />
                               <XAxis
                                 dataKey="time"
-                                tick={{ fontSize: 10, fill: "#78716c" }}
+                                tick={{ fontSize: 10, fill: "#A9B8F2" }}
                                 tickLine={false}
                                 axisLine={false}
                               />
                               <YAxis
-                                tick={{ fontSize: 10, fill: "#78716c" }}
+                                tick={{ fontSize: 10, fill: "#A9B8F2" }}
                                 tickLine={false}
                                 axisLine={false}
                                 unit="ms"
                               />
                               <Tooltip
                                 contentStyle={{
-                                  backgroundColor: "#1c1917",
+                                  backgroundColor: "#0B1A5C",
                                   border: "none",
                                   borderRadius: "10px",
-                                  color: "#fafaf9",
+                                  color: "#F2F5FF",
                                   fontSize: "12px",
                                 }}
                               />
                               <Area
                                 type="monotone"
                                 dataKey="ms"
-                                stroke="#059669"
+                                stroke="#4BE3A0"
                                 strokeWidth={2}
                                 fill={`url(#grad-${m.id})`}
                               />

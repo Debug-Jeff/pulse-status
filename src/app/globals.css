@@ -3,7 +3,37 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    color-scheme: dark;
+    --page: 16 34 107;
+    --card: 26 49 144;
+    --ink: 242 245 255;
+    --soft: 205 215 255;
+    --muted: 169 184 242;
+    --line: 48 73 181;
+    --fill: 35 61 166;
+    --field: 12 26 87;
+    --btn: 169 210 255;
+    --btn-hover: 198 225 255;
+    --btn-ink: 11 26 92;
+    --ok: 75 227 160;
+    --warn: 255 200 87;
+    --bad: 255 155 148;
+    --qr: 255 255 255;
+  }
+
   body {
-    @apply bg-[#f7f6f2] text-stone-900 antialiased;
+    @apply bg-page text-ink antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgb(var(--btn));
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .surface {
+    background-color: rgb(var(--card));
   }
 }
